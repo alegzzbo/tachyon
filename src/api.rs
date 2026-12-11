@@ -6170,7 +6170,21 @@ fn parse_request_line(head: &str) -> (&str, &str, &str) {
     let first_line = head.lines().next().unwrap_or("");
     let mut parts = first_line.split_whitespace();
     let method = parts.next().unwrap_or("GET");
-    let uri = parts.next().unwrap_or("/");
+    let raw_uri = parts.next().unwrap_or("/");
+    // HTTP proxies may forward an absolute-form request target
+    // (`GET http://router.lan:1680/api/status HTTP/1.1`). The panel
+    // routes are defined for origin-form paths, so discard the authority
+    // before matching the request.
+    let uri = if let Some(rest) = raw_uri
+        .strip_prefix("http://")
+        .or_else(|| raw_uri.strip_prefix("https://"))
+    {
+        rest.find('/')
+            .map(|idx| &rest[idx..])
+            .unwrap_or("/")
+    } else {
+        raw_uri
+    };
     let (path, query) = uri.split_once('?').unwrap_or((uri, ""));
     (method, path, query)
 }
@@ -8815,6 +8829,13 @@ mod tests {
             None,
             &[]
         ));
+        assert!(is_request_origin_allowed(
+            "POST",
+            Some("openwrt.alegzz.ru:1680"),
+            Some("http://openwrt.alegzz.ru:1680"),
+            None,
+            &[]
+        ));
         assert!(!is_request_origin_allowed(
             "POST",
             Some("192.168.1.1:1680"),
@@ -9218,6 +9239,12 @@ mod tests {
         assert_eq!(
             parse_request_line(request),
             ("POST", "/api/diagnostics/doctor", "scope=routes&refresh=1")
+        );
+        assert_eq!(
+            parse_request_line(
+                "GET http://openwrt.alegzz.ru:1680/api/auth/status?check=1 HTTP/1.1"
+            ),
+            ("GET", "/api/auth/status", "check=1")
         );
         assert_eq!(parse_request_line(""), ("GET", "/", ""));
         assert_eq!(parse_request_line("PATCH"), ("PATCH", "/", ""));
